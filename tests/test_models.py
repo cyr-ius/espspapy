@@ -107,7 +107,16 @@ def test_status_end_error() -> None:
     assert SpaStatus.from_frame(frame).error_code == "END"
 
 
-@pytest.mark.parametrize("frame", ["", "8888060FEE0F01DA", "FFFF110F0201" + "00" * 14])
+@pytest.mark.parametrize(
+    "frame",
+    [
+        "",
+        "8888060FEE0F01DA",
+        "FFFF110F0201" + "00" * 14,
+        "FFFF110F01" + "ZZ" * 14,  # not hexadecimal
+        "FFFF110F01" + "0" * 29,  # half a byte
+    ],
+)
 def test_status_invalid(frame: str) -> None:
     """Frames that are not status reports."""
     with pytest.raises(InvalidFrameError):

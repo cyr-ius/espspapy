@@ -17,6 +17,7 @@ def test_parse_answer() -> None:
     )
     assert parse_discovery_answer(b"spa_request", "192.168.1.10") is None
     assert parse_discovery_answer(b'{"ip":"1.2.3.4"}', "1.2.3.4") is None
+    assert parse_discovery_answer(b'["{"]', "1.2.3.4") is None  # not an object
 
 
 def _free_udp_port() -> int:

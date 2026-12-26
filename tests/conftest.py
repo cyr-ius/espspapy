@@ -26,6 +26,8 @@ class FakeSpa:
         self.received: list[dict[str, Any]] = []
         self.connections = 0
         self.not_responding = 0  # next commands answered with "timeout"
+        self.toggles_unanswered = 0  # next toggles executed, answered "timeout"
+        self.toggles_lost = 0  # next toggles ignored, answered "timeout"
         self.drop_next = False  # close the connection on the next command
         self.server: asyncio.Server | None = None
         self.port = 0
@@ -51,8 +53,14 @@ class FakeSpa:
             return {"sid": sid, "data": "", "result": "timeout", "type": 2}
         frame, crc = msg["data"][:-2], msg["data"][-2:]
         assert checksum(frame) == crc
+        if frame in TOGGLES and self.toggles_lost:
+            self.toggles_lost -= 1
+            return {"sid": sid, "data": "", "result": "timeout", "type": 2}
         if frame in TOGGLES:
             self.flags ^= 1 << TOGGLES[frame]
+            if self.toggles_unanswered:
+                self.toggles_unanswered -= 1
+                return {"sid": sid, "data": "", "result": "timeout", "type": 2}
         elif frame.startswith("8888050F0C"):
             self.target = int(frame[10:12], 16)
         return {"sid": sid, "data": self.status_frame(), "result": "ok", "type": 2}

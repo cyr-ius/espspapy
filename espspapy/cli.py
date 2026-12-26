@@ -23,6 +23,19 @@ from .spa import Spa
 STATES = {"on": True, "off": False}
 
 
+def _printable(text: str, keep: str = "") -> str:
+    """Escape control characters: devices of the LAN are not trusted.
+
+    Printed as is, they could send escape sequences to the terminal.
+    """
+    return "".join(
+        char
+        if char.isprintable() or char in keep
+        else char.encode("unicode_escape").decode()
+        for char in text
+    )
+
+
 def _format_status(status: SpaStatus) -> str:
     unit = "°F" if status.fahrenheit else "°C"
 
@@ -81,7 +94,7 @@ def _print(value: SpaStatus | SpaInfo, as_json: bool) -> None:
     elif isinstance(value, SpaStatus):
         print(_format_status(value))
     else:
-        print(f"uid={value.uid} ip={value.ip} dtype={value.dtype}")
+        print(_printable(f"uid={value.uid} ip={value.ip} dtype={value.dtype}"))
 
 
 async def _set_timer(spa: Spa, args: argparse.Namespace) -> SpaStatus:
@@ -131,7 +144,7 @@ async def _run(args: argparse.Namespace) -> int:
             return line or None
 
         def write(text: str) -> None:
-            sys.stdout.write(text)
+            sys.stdout.write(_printable(text, keep="\r\n\t\b"))
             sys.stdout.flush()
 
         print("Debug shell of the Wi-Fi module ('exit' or Ctrl+D to quit)")
@@ -166,7 +179,7 @@ async def _run(args: argparse.Namespace) -> int:
         elif args.command == "timer":
             _print(await _set_timer(spa, args), args.json)
         elif args.command == "raw":
-            _print(await spa.async_send_frame(args.frame), args.json)
+            _print(await spa.async_send_frame(args.frame, retry=False), args.json)
         else:
             device = Device[args.command.upper()]
             if args.state == "toggle":
@@ -261,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return asyncio.run(_run(args))
     except (SpaException, ValueError) as err:
-        print(f"Error: {err}", file=sys.stderr)
+        print(f"Error: {_printable(str(err))}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 0 if args.command in ("monitor", "shell") else 130

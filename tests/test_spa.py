@@ -49,6 +49,27 @@ async def test_set_device(fake_spa: FakeSpa) -> None:
     assert len(toggles) == 3
 
 
+async def test_toggle_executed_without_answer(fake_spa: FakeSpa) -> None:
+    """A toggle may be executed without answer: resending it would revert it."""
+    fake_spa.flags = 0b000111  # power + filter + heater
+    fake_spa.toggles_unanswered = 1
+    async with make_spa(fake_spa) as spa:
+        assert not (await spa.async_set_device(Device.HEATER, False)).heater
+        fake_spa.toggles_unanswered = 1
+        with pytest.raises(SpaNotRespondingError):
+            await spa.async_toggle(Device.HEATER)
+    toggles = [msg for msg in fake_spa.received if msg["data"].startswith("8888060F01")]
+    assert len(toggles) == 2
+
+
+async def test_toggle_lost_is_sent_again(fake_spa: FakeSpa) -> None:
+    """A toggle that was not executed is sent again by async_set_device."""
+    async with make_spa(fake_spa) as spa:
+        await spa.async_get_status()
+        fake_spa.toggles_lost = 1
+        assert (await spa.async_set_device(Device.BUBBLES, True)).bubbles
+
+
 async def test_device_refused_when_off(fake_spa: FakeSpa) -> None:
     """A device cannot be switched on while the spa is off."""
     async with make_spa(fake_spa) as spa:
@@ -91,6 +112,8 @@ async def test_connection_refused(fake_spa: FakeSpa) -> None:
     spa = make_spa(fake_spa, retries=2)
     with pytest.raises(SpaConnectionError):
         await spa.async_get_status()
+    with pytest.raises(SpaConnectionError):
+        await spa.async_connect()
 
 
 async def test_heartbeat(fake_spa: FakeSpa) -> None:
