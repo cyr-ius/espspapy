@@ -51,6 +51,8 @@ class SpaInfo:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SpaInfo:
         """Build from the JSON payload sent by the spa."""
+        if not isinstance(data, dict):
+            raise InvalidFrameError(f"Unexpected identity: {data!r}")
         uid = data.get("uid")
         if not isinstance(uid, str) or not uid.strip():
             raise InvalidFrameError(f"Answer without uid: {data}")
@@ -112,10 +114,13 @@ class SpaStatus:
         frame = frame.upper()
         if not frame.startswith("FFFF") or len(frame) < 38 or frame[6:10] != "0F01":
             raise InvalidFrameError(f"Unknown status frame: {frame}")
+        try:
+            data = bytes.fromhex(frame)
+        except ValueError as err:
+            raise InvalidFrameError(f"Invalid status frame: {frame}") from err
         if checksum(frame[:-2]) != frame[-2:]:
             _LOGGER.warning("Invalid checksum: %s", frame)
 
-        data = bytes.fromhex(frame)
         flags, flashing, temp_or_error, target = data[5], data[6], data[7], data[15]
 
         fahrenheit = TEMP_RANGE_FAHRENHEIT[0] <= target <= TEMP_RANGE_FAHRENHEIT[1]

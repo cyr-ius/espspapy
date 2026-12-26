@@ -80,10 +80,10 @@ before driving the module, and the other way round.
 | `Spa(host).async_identify()`                           | `SpaInfo(uid, ip, dtype)`                                                    |
 | `Spa(host).async_get_status()`                         | `SpaStatus`                                                                  |
 | `Spa(host).async_set_device(device, on)`               | Switch `Device.POWER`, `FILTER`, `HEATER`, `JETS`, `BUBBLES`, `SANITIZER`    |
-| `Spa(host).async_toggle(device)`                       | Raw toggle                                                                   |
+| `Spa(host).async_toggle(device)`                       | Raw toggle, sent once (never retried)                                        |
 | `Spa(host).async_set_temperature(value)`               | Target temperature, in the device unit (10-40 °C or 50-104 °F)               |
 | `Spa(host).async_set_unit(fahrenheit)`                 | Switch the spa to °F or °C, keeping the target temperature                   |
-| `Spa(host).async_send_frame(frame)`                    | Raw hex frame (checksum added)                                               |
+| `Spa(host).async_send_frame(frame)`                    | Raw hex frame (checksum added), sent once with `retry=False`                 |
 | `Spa(host).async_heartbeat()`                          | Keep-alive, when `heartbeat_interval=None`                                   |
 | `Spa(host).async_set_filter_timer(hours, delay)`       | Run the filter for `hours`, after `delay` (`timedelta`, default now)         |
 | `Spa(host).async_set_heater_timer(hours, delay, temp)` | Heat for `hours` after `delay`, at `temp` (default: current target)          |

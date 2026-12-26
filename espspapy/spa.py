@@ -124,7 +124,16 @@ class Spa:
     async def async_connect(self) -> None:
         """Open the connection and start the heartbeat."""
         async with self._lock:
-            await self._connect()
+            try:
+                await self._connect()
+            except TimeoutError as err:
+                raise TimeoutExceededError(
+                    f"No answer from {self.host}:{self.port}"
+                ) from err
+            except OSError as err:
+                raise SpaConnectionError(
+                    f"Cannot communicate with {self.host}:{self.port}: {err}"
+                ) from err
         if self.heartbeat_interval and self._heartbeat_task is None:
             self._heartbeat_task = asyncio.create_task(
                 self._heartbeat_loop(self.heartbeat_interval),
@@ -165,10 +174,14 @@ class Spa:
             raise InvalidFrameError(f"Unexpected identification answer: {report}")
         return SpaInfo.from_dict(data)
 
-    async def async_send_frame(self, frame: str) -> SpaStatus:
-        """Send a hex frame (checksum added) and return the resulting status."""
+    async def async_send_frame(self, frame: str, *, retry: bool = True) -> SpaStatus:
+        """Send a hex frame (checksum added) and return the resulting status.
+
+        Use ``retry=False`` for a frame that must not be executed twice, like a
+        toggle: the board may execute a frame without answering.
+        """
         report = await self._async_request(
-            MSG_TYPE_COMMAND, with_checksum(frame), MSG_TYPE_REPORT
+            MSG_TYPE_COMMAND, with_checksum(frame), MSG_TYPE_REPORT, retry=retry
         )
         self.last_status = SpaStatus.from_frame(str(report.get("data", "")))
         return self.last_status
@@ -178,21 +191,38 @@ class Spa:
         return await self.async_send_frame(FRAME_STATUS)
 
     async def async_toggle(self, device: Device) -> SpaStatus:
-        """Toggle a device."""
-        return await self.async_send_frame(device.frame)
+        """Toggle a device.
+
+        Sent once, never retried: a second toggle would revert the first one.
+        After an error, read the status to know whether it was executed.
+        """
+        return await self.async_send_frame(device.frame, retry=False)
 
     async def async_set_device(self, device: Device, on: bool) -> SpaStatus:
         """Switch a device on or off.
 
         The spa only knows toggles: the status is read first so that the toggle
-        is sent only when needed.
+        is sent only when needed. Without answer, the status is read again
+        before another attempt: the toggle may have been executed.
         """
-        current = await self.async_get_status()
-        if current.is_on(device) == on:
-            return current
-        if device is not Device.POWER and on and not current.power:
-            raise CommandError("The spa is off")
-        return await self.async_toggle(device)
+        attempt = 0
+        while True:
+            current = await self.async_get_status()
+            if current.is_on(device) == on:
+                return current
+            if device is not Device.POWER and on and not current.power:
+                raise CommandError("The spa is off")
+            attempt += 1
+            try:
+                return await self.async_toggle(device)
+            except RETRYABLE_ERRORS as err:
+                _LOGGER.debug("Toggle %d/%d failed: %s", attempt, self.retries, err)
+                await asyncio.sleep(self.retry_delay)
+                if attempt >= self.retries:
+                    current = await self.async_get_status()
+                    if current.is_on(device) == on:
+                        return current
+                    raise
 
     async def async_set_temperature(self, value: int) -> SpaStatus:
         """Set the target temperature, in the unit configured on the spa."""
@@ -302,10 +332,11 @@ class Spa:
         return {device: slots for device, slots in timers.items() if slots}
 
     async def _async_request(
-        self, msg_type: int, data: str, answer_type: int
+        self, msg_type: int, data: str, answer_type: int, *, retry: bool = True
     ) -> dict[str, Any]:
         """Send a message and return the answer, retrying transient errors."""
-        for attempt in range(1, self.retries + 1):
+        attempts = self.retries if retry else 1
+        for attempt in range(1, attempts + 1):
             try:
                 report = await self._exchange(msg_type, data, answer_type)
                 result = str(report.get("result", RESULT_OK))
@@ -314,8 +345,8 @@ class Spa:
                         f"The spa control board did not answer ({result})"
                     )
             except RETRYABLE_ERRORS as err:
-                _LOGGER.debug("Attempt %d/%d failed: %s", attempt, self.retries, err)
-                if attempt == self.retries:
+                _LOGGER.debug("Attempt %d/%d failed: %s", attempt, attempts, err)
+                if attempt == attempts:
                     raise
                 await asyncio.sleep(self.retry_delay)
             else:
@@ -334,7 +365,7 @@ class Spa:
                         line = await reader.readline()
                         if not line:
                             raise SpaConnectionError("Connection closed by the spa")
-                        _LOGGER.debug("Received: %s", line.decode().rstrip())
+                        _LOGGER.debug("Received: %s", line)
                         report = json.loads(line)
                         # Heartbeat answers and older sids are ignored.
                         if (
